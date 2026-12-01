@@ -1,0 +1,21 @@
+defaults:
+  - flip_mug
+  - _self_
+
+policy: flip_mug/ep100_tm300_multiview_play_normal_brightness/lewm
+
+gpc:
+  goal_mode: sequential_goals
+  sequential_goals:
+    side: left
+    wrist_threshold: null
+    weights:
+      intermediate: {lambda_overhead: 0.0, lambda_wrist: 1.0, lambda_prop: 0.0}
+      final: {lambda_overhead: 1.0, lambda_wrist: 1.0, lambda_prop: 1.0}
+    goals:
+      left:
+        intermediate: {goal_image_path: null, goal_wrist_image_path: null, goal_proprio: null}
+        final: {goal_image_path: null, goal_wrist_image_path: null, goal_proprio: null}
+      right:
+        intermediate: {goal_image_path: null, goal_wrist_image_path: null, goal_proprio: null}
+        final: {goal_image_path: null, goal_wrist_image_path: null, goal_proprio: null}

@@ -98,14 +98,74 @@
     "revision": "037e4d17f1333ab53f4e169df620d948a4b116fa",
     "edits": [
       {
+        "start": 20,
+        "end": 21,
+        "replacement": ""
+      },
+      {
+        "start": 1612,
+        "end": 1612,
+        "replacement": "    if getattr(policy, \"goal_mode\", None) == \"sequential_goals\":\n        from stable_worldmodel.sequential_goals import validate_threshold\n        validate_threshold(policy.sequential.threshold, required=not real_cfg.dry_run)\n"
+      },
+      {
+        "start": 1726,
+        "end": 1726,
+        "replacement": "    sequence = None\n    if getattr(policy, \"goal_mode\", None) == \"sequential_goals\":\n        from saved_robot_goal import start_sequential_episode\n        goal, goal_wrist, goal_proprio = start_sequential_episode(policy, cfg.gpc.sequential_goals)\n        sequence = policy.sequential\n\n"
+      },
+      {
         "start": 1764,
         "end": 1765,
         "replacement": "        if getattr(dp_policy, \"use_proprio\", False):\n"
       },
       {
-        "start": 2404,
-        "end": 2404,
-        "replacement": "\n    if checkpoint.get(\"encoder_type\") == \"jepa\":\n        from jepa_dp import load_jepa_policy\n        return load_jepa_policy(checkpoint, checkpoint_path, device)\n"
+        "start": 1789,
+        "end": 1796,
+        "replacement": "        if sequence is None:\n            goal, goal_wrist, goal_proprio = _load_or_capture_goal(env, real_cfg)\n"
+      },
+      {
+        "start": 1858,
+        "end": 1858,
+        "replacement": "            if sequence is not None:\n                sequence.observe(policy, info)\n                if sequence.switch_step == step_idx:\n                    action_buffer.clear()\n"
+      },
+      {
+        "start": 2014,
+        "end": 2014,
+        "replacement": "            if sequence is not None:\n                from saved_robot_goal import save_sequential_log\n                save_sequential_log(h5, sequence)\n"
+      },
+      {
+        "start": 2070,
+        "end": 2070,
+        "replacement": "        if sequence is not None and gpc_recorder is not None:\n            from saved_robot_goal import plot_wrist_distances\n            plot_wrist_distances(run_dir / \"wrist_distance.png\", sequence)\n\n"
+      },
+      {
+        "start": 2076,
+        "end": 2076,
+        "replacement": "            and sequence is None\n"
+      },
+      {
+        "start": 2405,
+        "end": 2405,
+        "replacement": "    if checkpoint.get(\"encoder_type\") == \"jepa\":\n        from jepa_dp import load_jepa_policy\n        return load_jepa_policy(checkpoint, checkpoint_path, device)\n\n"
+      },
+      {
+        "start": 2619,
+        "end": 2619,
+        "replacement": "        if settings.get(\"goal_mode\") == \"sequential_goals\":\n            from stable_worldmodel.sequential_goals import validate_threshold\n            robot = cfg.eval.real_robot\n            validate_threshold(settings[\"sequential_goals\"].get(\"wrist_threshold\"), required=not robot.dry_run)\n            if robot.dry_run and robot.get(\"dry_run_mode\", \"episode\") not in (\"episode\", \"chunk_rollout\"):\n                raise ValueError(\"sequential_goals dry_run requires episode or chunk_rollout\")\n            if robot.dry_run and settings.get(\"imle_checkpoint\") is not None:\n                raise ValueError(\"sequential_goals offline evaluation requires diffusion proposals\")\n"
+      },
+      {
+        "start": 2773,
+        "end": 2773,
+        "replacement": "        inference_device = \"cuda\"\n        if (policy_type == \"gpc\" and cfg.gpc.get(\"goal_mode\") == \"sequential_goals\"\n                and cfg.eval.real_robot.dry_run and not torch.cuda.is_available()):\n            inference_device = \"cpu\"\n"
+      },
+      {
+        "start": 2806,
+        "end": 2807,
+        "replacement": "            model = model.to(inference_device)\n"
+      },
+      {
+        "start": 2870,
+        "end": 2871,
+        "replacement": "                device=inference_device,\n"
       }
     ]
   },
@@ -176,6 +236,46 @@
         "start": 740,
         "end": 740,
         "replacement": "\n    def _encode_observation_info(self, info):\n        \"\"\"Observation hook; the legacy image encoding path is unchanged.\"\"\"\n        return self._encode_observation(pixels=info[\"pixels\"], wrist_pixels=info.get(\"wrist_pixels\"))\n"
+      },
+      {
+        "start": 883,
+        "end": 883,
+        "replacement": "        sequential_goals=None,\n"
+      },
+      {
+        "start": 920,
+        "end": 921,
+        "replacement": "        if goal_mode not in (\"final_goal\", \"current_observation\", \"latent_smoothness\", \"subgoal\", \"sequential_goals\"):\n"
+      },
+      {
+        "start": 922,
+        "end": 923,
+        "replacement": "                f\"goal_mode must be 'final_goal', 'current_observation', 'latent_smoothness' or 'subgoal' or 'sequential_goals', got {goal_mode!r}\"\n"
+      },
+      {
+        "start": 932,
+        "end": 932,
+        "replacement": "        if goal_mode == \"sequential_goals\":\n            from stable_worldmodel.sequential_goals import SequentialGoals\n            if not self.rank_enabled and self.optimizer is None:\n                raise ValueError(\"sequential_goals requires rank or opt\")\n            self.sequential = SequentialGoals(world_model, sequential_goals)\n            self.reward_fn = self.sequential.score\n"
+      },
+      {
+        "start": 984,
+        "end": 985,
+        "replacement": "        if self.goal_mode in (\"latent_smoothness\", \"sequential_goals\"):\n"
+      },
+      {
+        "start": 1025,
+        "end": 1025,
+        "replacement": "        elif self.goal_mode == \"sequential_goals\":\n            goal_emb = self.sequential.targets[self.sequential.stage]\n"
+      },
+      {
+        "start": 1069,
+        "end": 1069,
+        "replacement": "\n        if self.goal_mode == \"sequential_goals\":\n            self.sequential.observe(self, info_dict)\n"
+      },
+      {
+        "start": 1193,
+        "end": 1193,
+        "replacement": "        if self.goal_mode == \"sequential_goals\":\n            self.sequential.record_costs(rollout_output, rewards)\n"
       }
     ]
   },
@@ -193,9 +293,99 @@
     "revision": "037e4d17f1333ab53f4e169df620d948a4b116fa",
     "edits": [
       {
+        "start": 244,
+        "end": 245,
+        "replacement": "def ranking_observation_builder(policy, robot, goal_loader, observation_builder, *, multi_sample=False, saved_goal=None):\n"
+      },
+      {
+        "start": 252,
+        "end": 255,
+        "replacement": "    if saved_goal is None:\n        if not robot.goal_image_path or not robot.goal_wrist_image_path:\n            raise ValueError('Offline GPC requires saved goal images; capture is unavailable')\n        saved_goal = goal_loader(None, robot)\n    goal, wrist, goal_proprio = saved_goal\n"
+      },
+      {
+        "start": 299,
+        "end": 300,
+        "replacement": "    goal_config = robot\n    saved_goal = None\n    if policy.goal_mode == \"sequential_goals\":\n        from saved_robot_goal import start_sequential_episode\n        settings = cfg.gpc.sequential_goals\n        saved_goal = start_sequential_episode(policy, settings)\n        goal_config = settings.goals[settings.side].final\n    observation = ranking_observation_builder(policy, robot, goal_loader, observation_builder,\n                                              saved_goal=saved_goal)\n"
+      },
+      {
+        "start": 319,
+        "end": 321,
+        "replacement": "                    goal_image_path=str(Path(goal_config.goal_image_path).expanduser().resolve()) if goal_config.goal_image_path else None,\n                    goal_wrist_image_path=str(Path(goal_config.goal_wrist_image_path).expanduser().resolve()) if goal_config.goal_wrist_image_path else None,\n"
+      },
+      {
+        "start": 377,
+        "end": 377,
+        "replacement": "def sequential_refill_rows(policy, data, proprio, steps, build, execute_steps):\n    \"\"\"Read every measurement, interrupting the buffered chunk on a switch.\"\"\"\n    next_refill = 0\n    for row, step in enumerate(steps):\n        info = build(data, row, proprio[row])\n        policy.sequential.observe(policy, info)\n        if row == next_refill or policy.sequential.switch_step == step:\n            yield row\n            next_refill = row + execute_steps\n\n\n"
+      },
+      {
+        "start": 411,
+        "end": 414,
+        "replacement": "    # A single stage switch can interrupt at most one scheduled chunk.\n    sequential = policy.goal_mode == \"sequential_goals\"\n    capacity = len(rows) + int(sequential)\n    predicted = np.full((capacity, count, execute_steps, 8), np.nan)\n    valid = np.zeros((capacity, execute_steps), dtype=bool)\n    chunk_steps = np.full((capacity, execute_steps), -1, dtype=np.int64)\n    refill_rows = []\n    schedule = (sequential_refill_rows(policy, data, proprio, steps, observation_builder, execute_steps)\n                if sequential else rows)\n"
+      },
+      {
+        "start": 421,
+        "end": 422,
+        "replacement": "    for i, row in enumerate(tqdm(schedule, total=None if sequential else len(rows), desc='GPC chunk rollout', unit='chunk')):\n        if refill_rows and row < refill_rows[-1] + execute_steps:\n            cut = row - refill_rows[-1]\n            predicted[i - 1, :, cut:] = np.nan\n            valid[i - 1, cut:] = False\n            chunk_steps[i - 1, cut:] = -1\n        refill_rows.append(row)\n"
+      },
+      {
         "start": 423,
         "end": 424,
         "replacement": "        if getattr(dp, 'use_proprio', False):\n"
+      },
+      {
+        "start": 447,
+        "end": 447,
+        "replacement": "    rows = np.asarray(refill_rows)\n    predicted, valid, chunk_steps = predicted[:len(rows)], valid[:len(rows)], chunk_steps[:len(rows)]\n"
+      },
+      {
+        "start": 471,
+        "end": 471,
+        "replacement": "    if sequential:\n        metadata[\"execution_note\"] = (\"Evaluate on refill or goal switch. Discard the old chunk on switch. \"\n                                      \"Record wrist distance at every measured step.\")\n"
+      },
+      {
+        "start": 491,
+        "end": 491,
+        "replacement": "        if policy.goal_mode == \"sequential_goals\":\n            from saved_robot_goal import save_sequential_log\n            save_sequential_log(f, policy.sequential)\n"
+      },
+      {
+        "start": 520,
+        "end": 520,
+        "replacement": "    if sequential:\n        from saved_robot_goal import plot_wrist_distances\n        plot_wrist_distances(out / \"wrist_distance.png\", policy.sequential)\n"
+      }
+    ]
+  },
+  "LeWorldModel/utils/gpc_visualization.py": {
+    "revision": "23c50c6e84a5fd77783e33277c297245a5caf2df",
+    "edits": [
+      {
+        "start": 160,
+        "end": 161,
+        "replacement": "            configured_reward = original\n            if self.policy.goal_mode == \"sequential_goals\":\n                sequence = self.policy.sequential\n                self.records[-1][\"active_goal\"] = sequence.stage\n                configured_reward = sequence.rewards[sequence.stage]\n            if isinstance(getattr(configured_reward, \"image_dim\", None), int):\n"
+      },
+      {
+        "start": 163,
+        "end": 164,
+        "replacement": "                overhead_dim = getattr(configured_reward, 'overhead_dim', None)\n"
+      },
+      {
+        "start": 165,
+        "end": 166,
+        "replacement": "                    overhead, wrist, prop = latent_goal_modality_costs(output, overhead_dim, configured_reward.image_dim)\n"
+      },
+      {
+        "start": 171,
+        "end": 172,
+        "replacement": "                    image, prop = latent_goal_costs(output, configured_reward.image_dim)\n"
+      },
+      {
+        "start": 177,
+        "end": 180,
+        "replacement": "                    lambda_prop=configured_reward.lambda_prop,\n                    lambda_overhead=getattr(configured_reward, 'lambda_overhead', 1.0),\n                    lambda_wrist=getattr(configured_reward, 'lambda_wrist', 1.0))\n"
+      },
+      {
+        "start": 222,
+        "end": 222,
+        "replacement": "        if self.policy.goal_mode == \"sequential_goals\":\n            for name in (\"lambda_prop\", \"lambda_overhead\", \"lambda_wrist\"):\n                del payload[name]  # Stage weights are stored per evaluation.\n"
       }
     ]
   }

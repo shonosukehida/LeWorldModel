@@ -18,7 +18,6 @@ import env.franka
 
 from stable_worldmodel.probing.flip_mug.probe_evaluator import ProbingEvaluator
 from stable_worldmodel.probing.flip_mug.probe_evaluator_no_propio import ProbingEvaluator_NoProprio
-from env.franka.env import FrankaSimEnv
 import h5py
 from transformers import ViTModel
 
@@ -1610,6 +1609,9 @@ def run_xarm_task(cfg, policy, process, results_path):
 
     """Run MPC against xArm and persist synchronized observations/actions."""
     real_cfg = cfg.eval.real_robot
+    if getattr(policy, "goal_mode", None) == "sequential_goals":
+        from stable_worldmodel.sequential_goals import validate_threshold
+        validate_threshold(policy.sequential.threshold, required=not real_cfg.dry_run)
     env = XArmInferenceEnv(real_cfg, cfg.plan_config)
 
     try:
@@ -1724,6 +1726,12 @@ def _run_xarm_task_with_env(cfg, policy, process, results_path, env):
     if gpc_reinforcement_enabled and str(cfg.plan_config.action_space) != "cartesian":
         raise ValueError("GPC gripper reinforcement requires Cartesian control")
 
+    sequence = None
+    if getattr(policy, "goal_mode", None) == "sequential_goals":
+        from saved_robot_goal import start_sequential_episode
+        goal, goal_wrist, goal_proprio = start_sequential_episode(policy, cfg.gpc.sequential_goals)
+        sequence = policy.sequential
+
     previous_sigint = signal.signal(signal.SIGINT, request_stop)
     records = {key: [] for key in (
         "pixels",
@@ -1787,13 +1795,8 @@ def _run_xarm_task_with_env(cfg, policy, process, results_path, env):
             gpc_recorder = visualization.GPCRecorder(policy)
             gpc_recorder.__enter__()
 
-        goal, goal_wrist, goal_proprio = (
-            _load_or_capture_goal(
-                env,
-                real_cfg,
-            )
-        )        
-
+        if sequence is None:
+            goal, goal_wrist, goal_proprio = _load_or_capture_goal(env, real_cfg)
 
         cv2.imwrite(
             str(run_dir / "goal.png"), cv2.cvtColor(goal, cv2.COLOR_RGB2BGR)
@@ -1856,6 +1859,10 @@ def _run_xarm_task_with_env(cfg, policy, process, results_path, env):
                 process=process,
             )
             
+            if sequence is not None:
+                sequence.observe(policy, info)
+                if sequence.switch_step == step_idx:
+                    action_buffer.clear()
             if smooth_history is not None:
                 smooth_history.append(step_idx, info)
                 info["smoothness_history"] = smooth_history
@@ -2012,6 +2019,9 @@ def _run_xarm_task_with_env(cfg, policy, process, results_path, env):
         # rollout.h5 を保存
         with h5py.File(run_dir / "rollout.h5", "w") as h5:
             h5.attrs["config"] = OmegaConf.to_yaml(cfg)
+            if sequence is not None:
+                from saved_robot_goal import save_sequential_log
+                save_sequential_log(h5, sequence)
             if smooth_history is not None:
                 group = h5.create_group("gpc")
                 group.attrs.update(goal_mode=policy.goal_mode, **latent_reward_metadata(policy))
@@ -2068,12 +2078,17 @@ def _run_xarm_task_with_env(cfg, policy, process, results_path, env):
         )
 
 
+        if sequence is not None and gpc_recorder is not None:
+            from saved_robot_goal import plot_wrist_distances
+            plot_wrist_distances(run_dir / "wrist_distance.png", sequence)
+
         # Only uninterrupted DP/GPC execution has known fixed chunk boundaries.
         plot_chunk_size = int(getattr(real_cfg, "dp_execute_steps", 1))
         split_commanded_chunks = (
             action_buffer is not None
             and not reinforcement_enabled
             and not gpc_reinforcement_enabled
+            and sequence is None
             and plot_chunk_size > 1
         )
 
@@ -2621,6 +2636,14 @@ def run(cfg: DictConfig):
     from stable_worldmodel.reward import gpc_scoring_options
     if cfg.get("policy_type") == "gpc":
         settings = cfg.get("gpc", {})
+        if settings.get("goal_mode") == "sequential_goals":
+            from stable_worldmodel.sequential_goals import validate_threshold
+            robot = cfg.eval.real_robot
+            validate_threshold(settings["sequential_goals"].get("wrist_threshold"), required=not robot.dry_run)
+            if robot.dry_run and robot.get("dry_run_mode", "episode") not in ("episode", "chunk_rollout"):
+                raise ValueError("sequential_goals dry_run requires episode or chunk_rollout")
+            if robot.dry_run and settings.get("imle_checkpoint") is not None:
+                raise ValueError("sequential_goals offline evaluation requires diffusion proposals")
         if settings.get("goal_mode") == "subgoal":
             from saved_robot_goal import validate_goal_config
             validate_goal_config(cfg.eval.real_robot)
@@ -2775,6 +2798,10 @@ def run(cfg: DictConfig):
     if policy != "random":
         policy_type = cfg.get("policy_type", "world_model",)
 
+        inference_device = "cuda"
+        if (policy_type == "gpc" and cfg.gpc.get("goal_mode") == "sequential_goals"
+                and cfg.eval.real_robot.dry_run and not torch.cuda.is_available()):
+            inference_device = "cpu"
         model = None
         if policy_type in ("world_model", "gpc"):
             model_reference = cfg.policy
@@ -2808,7 +2835,7 @@ def run(cfg: DictConfig):
                 model.encoder.eval()
                 print("set random encoder")
 
-            model = model.to("cuda")
+            model = model.to(inference_device)
             model = model.eval()
             model.requires_grad_(False)
             model.interpolate_pos_encoding = True
@@ -2872,7 +2899,7 @@ def run(cfg: DictConfig):
             diffusion_policy = load_diffusion_policy(
                 checkpoint_path=cfg.gpc.diffusion_checkpoint,
                 image_transform=img_transform(cfg) if offline_gpc else dp_img_transform(cfg),
-                device="cuda",
+                device=inference_device,
             )
 
             policy = swm.policy.GPCPolicy(

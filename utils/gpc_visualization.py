@@ -158,26 +158,31 @@ class GPCRecorder:
                 record.update(info["smoothness_history"].diagnostics(
                     -values, best, record["selected_candidate_index"]))
             # Record decomposition only when the configured reward exposes a verified boundary.
-            if isinstance(getattr(original, "image_dim", None), int):
+            configured_reward = original
+            if self.policy.goal_mode == "sequential_goals":
+                sequence = self.policy.sequential
+                self.records[-1]["active_goal"] = sequence.stage
+                configured_reward = sequence.rewards[sequence.stage]
+            if isinstance(getattr(configured_reward, "image_dim", None), int):
                 from stable_worldmodel.reward import latent_goal_costs, latent_goal_modality_costs
                 output = args[0] if args else kwargs['rollout_output']
-                overhead_dim = getattr(original, 'overhead_dim', None)
+                overhead_dim = getattr(configured_reward, 'overhead_dim', None)
                 if isinstance(overhead_dim, int):
-                    overhead, wrist, prop = latent_goal_modality_costs(output, overhead_dim, original.image_dim)
+                    overhead, wrist, prop = latent_goal_modality_costs(output, overhead_dim, configured_reward.image_dim)
                     image = overhead + wrist
                     self.records[-1].update(
                         overhead_cost=overhead.detach().cpu().numpy().copy()[0],
                         wrist_cost=wrist.detach().cpu().numpy().copy()[0])
                 else:
-                    image, prop = latent_goal_costs(output, original.image_dim)
+                    image, prop = latent_goal_costs(output, configured_reward.image_dim)
                 self.records[-1].update(
                     image_cost=image.detach().cpu().numpy().copy()[0],
                     prop_cost=prop.detach().cpu().numpy().copy()[0],
                     weighted_total_cost=-values)
                 self.records[-1].update(
-                    lambda_prop=original.lambda_prop,
-                    lambda_overhead=getattr(original, 'lambda_overhead', 1.0),
-                    lambda_wrist=getattr(original, 'lambda_wrist', 1.0))
+                    lambda_prop=configured_reward.lambda_prop,
+                    lambda_overhead=getattr(configured_reward, 'lambda_overhead', 1.0),
+                    lambda_wrist=getattr(configured_reward, 'lambda_wrist', 1.0))
             self.pending = None
             elapsed = time.perf_counter() - started
             self.records[-1]["capture_seconds"] = self._sample_seconds + elapsed
@@ -220,6 +225,9 @@ class GPCRecorder:
             for key in ("lambda_prop", "lambda_overhead", "lambda_wrist"):
                 del payload[key]
             payload.update(latent_reward_metadata(self.policy))
+        if self.policy.goal_mode == "sequential_goals":
+            for name in ("lambda_prop", "lambda_overhead", "lambda_wrist"):
+                del payload[name]  # Stage weights are stored per evaluation.
         # Named arrays support variable K/H without pickle or lost step mapping.
         for index, record in enumerate(self.records):
             physical = record["candidate_actions_physical"]

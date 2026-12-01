@@ -242,7 +242,7 @@ def evaluate_gpc_multi_sample(policy, dataset_path, episode, timestep, count, se
     return result
 
 
-def ranking_observation_builder(policy, robot, goal_loader, observation_builder, *, multi_sample=False):
+def ranking_observation_builder(policy, robot, goal_loader, observation_builder, *, multi_sample=False, saved_goal=None):
     if not policy.rank_enabled and policy.optimizer is None:
         return lambda data, row, proprio: {}
     if policy.goal_mode == 'latent_smoothness' or (policy.optimizer and policy.goal_mode == 'current_observation'):
@@ -250,9 +250,11 @@ def ranking_observation_builder(policy, robot, goal_loader, observation_builder,
             return dict(pixels=data['pixels'][None, row:row+1], wrist_pixels=data['wrist_pixels'][None, row:row+1],
                         proprio=proprio[None, None])
         return measured
-    if not robot.goal_image_path or not robot.goal_wrist_image_path:
-        raise ValueError('Offline GPC requires saved goal images; capture is unavailable')
-    goal, wrist, goal_proprio = goal_loader(None, robot)
+    if saved_goal is None:
+        if not robot.goal_image_path or not robot.goal_wrist_image_path:
+            raise ValueError('Offline GPC requires saved goal images; capture is unavailable')
+        saved_goal = goal_loader(None, robot)
+    goal, wrist, goal_proprio = saved_goal
 
     def observation(data, row, proprio):
         step = robot.dry_run_timestep if multi_sample else int(data['offline_step_idx'][row])
@@ -297,7 +299,15 @@ def run_offline_gpc_multi_sample(cfg, policy, goal_loader, observation_builder):
 
 def run_offline_gpc_chunk_rollout(cfg, policy, goal_loader, observation_builder):
     robot = cfg.eval.real_robot
-    observation = ranking_observation_builder(policy, robot, goal_loader, observation_builder)
+    goal_config = robot
+    saved_goal = None
+    if policy.goal_mode == "sequential_goals":
+        from saved_robot_goal import start_sequential_episode
+        settings = cfg.gpc.sequential_goals
+        saved_goal = start_sequential_episode(policy, settings)
+        goal_config = settings.goals[settings.side].final
+    observation = ranking_observation_builder(policy, robot, goal_loader, observation_builder,
+                                              saved_goal=saved_goal)
 
     from omegaconf import OmegaConf
     import stable_worldmodel as swm
@@ -317,8 +327,8 @@ def run_offline_gpc_chunk_rollout(cfg, policy, goal_loader, observation_builder)
                     # Unused legacy interpolations need not resolve for offline evaluation.
                     config=OmegaConf.to_container(cfg, resolve=False),
                     normalization_stats_path=str(Path(cfg.eval.normalization_stats_path).expanduser().resolve()),
-                    goal_image_path=str(Path(robot.goal_image_path).expanduser().resolve()) if robot.goal_image_path else None,
-                    goal_wrist_image_path=str(Path(robot.goal_wrist_image_path).expanduser().resolve()) if robot.goal_wrist_image_path else None,
+                    goal_image_path=str(Path(goal_config.goal_image_path).expanduser().resolve()) if goal_config.goal_image_path else None,
+                    goal_wrist_image_path=str(Path(goal_config.goal_wrist_image_path).expanduser().resolve()) if goal_config.goal_wrist_image_path else None,
                     image_size=cfg.eval.img_size,
                     preprocessing='DP training image transform; WM real-robot transform and process')
     execute_steps = getattr(robot, 'dp_execute_steps', 1)
@@ -375,6 +385,17 @@ def plot_gpc_chunk_rollout(predicted, gt, steps, chunk_steps, valid, selected, o
         plt.close(fig)
 
 
+def sequential_refill_rows(policy, data, proprio, steps, build, execute_steps):
+    """Read every measurement, interrupting the buffered chunk on a switch."""
+    next_refill = 0
+    for row, step in enumerate(steps):
+        info = build(data, row, proprio[row])
+        policy.sequential.observe(policy, info)
+        if row == next_refill or policy.sequential.switch_step == step:
+            yield row
+            next_refill = row + execute_steps
+
+
 @isolated_rng
 def evaluate_gpc_chunk_rollout(policy, dataset_path, episode_id, num_candidates, seed,
                                output_dir, metadata, observation_builder, dp_execute_steps=1):
@@ -409,9 +430,15 @@ def evaluate_gpc_chunk_rollout(policy, dataset_path, episode_id, num_candidates,
     rows = np.arange(0, len(steps), execute_steps)
     if seed > 2**63 - 1 - (len(rows) - 1):
         raise ValueError('dry_run_seed + chunk_index must be <= 2**63 - 1')
-    predicted = np.full((len(rows), count, execute_steps, 8), np.nan)
-    valid = np.zeros((len(rows), execute_steps), dtype=bool)
-    chunk_steps = np.full((len(rows), execute_steps), -1, dtype=np.int64)
+    # A single stage switch can interrupt at most one scheduled chunk.
+    sequential = policy.goal_mode == "sequential_goals"
+    capacity = len(rows) + int(sequential)
+    predicted = np.full((capacity, count, execute_steps, 8), np.nan)
+    valid = np.zeros((capacity, execute_steps), dtype=bool)
+    chunk_steps = np.full((capacity, execute_steps), -1, dtype=np.int64)
+    refill_rows = []
+    schedule = (sequential_refill_rows(policy, data, proprio, steps, observation_builder, execute_steps)
+                if sequential else rows)
     indices, rewards, intervals = [], [], []
     costs = []
     inference_seconds = []
@@ -419,7 +446,13 @@ def evaluate_gpc_chunk_rollout(policy, dataset_path, episode_id, num_candidates,
     config_gpc = metadata.get('config', {}).get('gpc', {})
     comparison = (policy.optimizer is not None or not policy.rank_enabled
                   or 'opt' in config_gpc or 'rank' in config_gpc)
-    for i, row in enumerate(tqdm(rows, total=len(rows), desc='GPC chunk rollout', unit='chunk')):
+    for i, row in enumerate(tqdm(schedule, total=None if sequential else len(rows), desc='GPC chunk rollout', unit='chunk')):
+        if refill_rows and row < refill_rows[-1] + execute_steps:
+            cut = row - refill_rows[-1]
+            predicted[i - 1, :, cut:] = np.nan
+            valid[i - 1, cut:] = False
+            chunk_steps[i - 1, cut:] = -1
+        refill_rows.append(row)
         proposal_info = build_observation_history(data, int(row), obs)
         if getattr(dp, 'use_proprio', False):
             from offline_imle_core import build_observation_history as imle_history
@@ -445,6 +478,8 @@ def evaluate_gpc_chunk_rollout(policy, dataset_path, episode_id, num_candidates,
         indices.append(index)
         rewards.append(reward[0])
         intervals.append(interval)
+    rows = np.asarray(refill_rows)
+    predicted, valid, chunk_steps = predicted[:len(rows)], valid[:len(rows)], chunk_steps[:len(rows)]
     indices, rewards = np.asarray(indices), np.asarray(rewards)
     selected = predicted[np.arange(len(rows)), indices].copy()
     best = [value['best_idx'] for value in costs]
@@ -469,6 +504,9 @@ def evaluate_gpc_chunk_rollout(policy, dataset_path, episode_id, num_candidates,
                     invalid_padding='NaN only outside chunk_valid_mask; never evaluated or plotted',
                     alignment='prediction index obs_horizon - 1 + j -> stored step at chunk row + j',
                     action_values='physical actions; sample_candidates denormalize=True exactly once')
+    if sequential:
+        metadata["execution_note"] = ("Evaluate on refill or goal switch. Discard the old chunk on switch. "
+                                      "Record wrist distance at every measured step.")
     if comparison:
         metadata.update(rank_enabled=policy.rank_enabled, opt_enabled=policy.optimizer is not None)
     if not scored:
@@ -489,6 +527,9 @@ def evaluate_gpc_chunk_rollout(policy, dataset_path, episode_id, num_candidates,
                                selected_candidate_indices=indices, candidate_rewards=rewards,
                                selected_chunks=selected, wm_evaluation_intervals=intervals).items():
             f.create_dataset(key, data=value)
+        if policy.goal_mode == "sequential_goals":
+            from saved_robot_goal import save_sequential_log
+            save_sequential_log(f, policy.sequential)
         if comparison:
             f['inference_seconds'] = inference_seconds
         if 'dp_proposals' in costs[0]:
@@ -518,6 +559,9 @@ def evaluate_gpc_chunk_rollout(policy, dataset_path, episode_id, num_candidates,
                 f[key] = np.stack([value[key] for value in costs])
         f.attrs['metadata'] = json.dumps(metadata, allow_nan=False)
     (out / 'chunk_rollout_metrics.json').write_text(json.dumps(result, indent=2, allow_nan=False) + '\n')
+    if sequential:
+        from saved_robot_goal import plot_wrist_distances
+        plot_wrist_distances(out / "wrist_distance.png", policy.sequential)
     plot_gpc_chunk_rollout(predicted, data['action_cartesian'], steps, chunk_steps, valid, indices, out, optimized=optimized)
     print(f'Chunk rollout GPC evaluation (goal_mode={policy.goal_mode}) saved to: {out}')
     return result
