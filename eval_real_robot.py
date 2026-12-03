@@ -1867,6 +1867,13 @@ def _run_xarm_task_with_env(cfg, policy, process, results_path, env):
                 sequence.observe(policy, info)
                 if sequence.switch_step == step_idx:
                     action_buffer.clear()
+                    print(
+                        f"[Sequential Goals] intermediate -> final | "
+                        f"step={step_idx} | "
+                        f"wrist_l2={sequence.switch_distance:.4f} | "
+                        f"threshold={sequence.threshold:.4f}",
+                        flush=True,
+                    )
             if smooth_history is not None:
                 smooth_history.append(step_idx, info)
                 info["smoothness_history"] = smooth_history
