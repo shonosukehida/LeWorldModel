@@ -41,9 +41,9 @@ policy: lewm_weights
 policy_type: gpc #world_model/gpc/diffusion
 gpc:
   rank:
-    enabled: false
-  opt:
     enabled: true
+  opt:
+    enabled: false
     method: gradient_descent
     num_steps: 5
     step_size: 0.001
@@ -55,7 +55,7 @@ gpc:
     max_rotation_delta_rad: 0.05 #0.05
     max_gripper_delta: 0.05 #0.05
     max_grad_norm: null
-  goal_mode: latent_smoothness # final_goal / current_observation / latent_smoothness
+  goal_mode: sequential_goals # final_goal / current_observation / latent_smoothness / sequential_goals
   subgoal_checkpoint: null
   smoothness_horizon: 8 #3 # Measured and predicted states per side, latent_smoothness only
   execute_first_candidate: false # Evaluate all candidates, then execute DP candidate 0 when true
@@ -65,9 +65,46 @@ gpc:
   lambda_overhead: 1.0 # Terminal overhead latent squared L2 weight
   lambda_wrist: 1.0 # Terminal wrist latent squared L2 weight
   lambda_prop: 1.0 # Terminal proprio latent squared L2 weight
-  diffusion_checkpoint: /home/shonosukehida/.stable_worldmodel/checkpoints/flip_mug/policy/diffusion_policy/ep200_tm300_multiview_demo/seed_41/20261021_135400/latest.ckpt
+  diffusion_checkpoint: /home/hida/.stable_worldmodel/checkpoints/flip_mug/policy/diffusion_policy/ep200_tm300_multiview_demo/seed41/20261021_135400/latest.ckpt
   visualization_enabled: true # Record GPC candidates; normalize and plot after rollout
   num_candidates: 20
+  sequential_goals:
+    side: left
+    wrist_threshold: 10.0
+
+    weights:
+      intermediate:
+        lambda_overhead: 0.0
+        lambda_wrist: 1.0
+        lambda_prop: 0.0
+
+      final:
+        lambda_overhead: 1.0
+        lambda_wrist: 1.0
+        lambda_prop: 0.0
+
+    goals:
+      left:
+        intermediate:
+          goal_image_path: /home/hida/workspace/LeWorldModel/config/eval/goal_state/flip_mug/sub_goal/left/overhead.png
+          goal_wrist_image_path: /home/hida/workspace/LeWorldModel/config/eval/goal_state/flip_mug/sub_goal/left/wrist.png
+          goal_proprio: null
+
+        final:
+          goal_image_path: ${eval.real_robot.goal_image_path}
+          goal_wrist_image_path: ${eval.real_robot.goal_wrist_image_path}
+          goal_proprio: ${eval.real_robot.goal_proprio}
+
+      right:
+        intermediate:
+          goal_image_path: /path/to/right/overhead.png
+          goal_wrist_image_path: /path/to/right/wrist.png
+          goal_proprio: null
+
+        final:
+          goal_image_path: ${eval.real_robot.goal_image_path}
+          goal_wrist_image_path: ${eval.real_robot.goal_wrist_image_path}
+          goal_proprio: ${eval.real_robot.goal_proprio}
 
 
 plan_config:
@@ -81,8 +118,8 @@ plan_config:
 eval:
   num_eval: 1 #1
   img_size: 224 
-  dataset_name: flip_mug/ep100_tm300_multiview_play_normal_brightness/push #パス指定もOK #flip_mug/ep200_tm300_multiview_demo/push 
-  normalization_stats_path: ${oc.env:HOME}/.stable_worldmodel/datasets/flip_mug/ep100_tm300_multiview_play_normal_brightness/process_stats.npz #${oc.env:HOME}/.stable_worldmodel/datasets/flip_mug/ep200_tm300_multiview_demo/process_stats.npz
+  dataset_name: flip_mug/ep200_tm300_multiview_demo/push #パス指定もOK #flip_mug/ep200_tm300_multiview_demo/push #flip_mug/ep100_tm300_multiview_play_normal_brightness/push
+  normalization_stats_path: ${oc.env:HOME}/.stable_worldmodel/datasets/flip_mug/ep200_tm300_multiview_demo/process_stats.npz #${oc.env:HOME}/.stable_worldmodel/datasets/flip_mug/ep200_tm300_multiview_demo/process_stats.npz #${oc.env:HOME}/.stable_worldmodel/datasets/flip_mug/ep100_tm300_multiview_play_normal_brightness/process_stats.npz
   ac_cost_dataset_name: null
 
   # Real xArm flip-mug rollout. action_cartesian follows the training-data
@@ -101,10 +138,10 @@ eval:
       damping: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]  # SDK six-axis B array (reserved)
       reference_frame: 0  # 0 = base frame, 1 = tool frame
       compliant_axis: [0, 0, 1, 0, 0, 0]  # [x, y, z, rx, ry, rz], each 0 or 1
-    execute: false
+    execute: true
 
 
-    dry_run: true #ハードは動かさずにソフトだけをテストする
+    dry_run: false #ハードは動かさずにソフトだけをテストする
     dry_run_mode: chunk_rollout # episode / multi_sample / chunk_rollout; omitted defaults to episode
     dry_run_timestep: 100
     dry_run_num_candidates: 20
@@ -120,8 +157,8 @@ eval:
     control_frequency: 50
     non_interactive: false
     use_action_projector: false
-    goal_image_path: config/eval/goal_state/flip_mug/overhead_goal_image.png #ゴール俯瞰画像のパス
-    goal_wrist_image_path: config/eval/goal_state/flip_mug/wrist_goal_image.png #ゴール手先画像のパス
+    goal_image_path: /home/hida/workspace/LeWorldModel/config/eval/goal_state/flip_mug/sub_goal/final_goal/overhead_goal_image.png #ゴール俯瞰画像のパス
+    goal_wrist_image_path: /home/hida/workspace/LeWorldModel/config/eval/goal_state/flip_mug/sub_goal/final_goal/wrist_goal_image.png #ゴール手先画像のパス
     goal_proprio: #ゴール状態の姿勢
       - 0.570201  # x [m]
       - -0.028193  # y [m]
