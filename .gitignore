@@ -21,3 +21,5 @@ __pycache__/*
 robot/figures/*
 LeWorldModel/_dbg/preprocessing_regression/*
 real_robot_rollouts/*
+extracted_frames/*
+_dbg/wrist_distance_results/*

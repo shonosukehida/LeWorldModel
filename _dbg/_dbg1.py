@@ -1,81 +1,20 @@
-from pathlib import Path
-import sys
+import h5py
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+path = "/home/shonosukehida/.stable_worldmodel/datasets/flip_mug/ep200_tm300_multiview_demo/push.h5"
 
-import numpy as np
-import torch
+with h5py.File(path, "r") as f:
+    for key in f.keys():
+        print(f"{key:25s} shape={str(f[key].shape):25s} dtype={f[key].dtype}")
 
-from stable_pretraining import data as dt
+    print("\nep_len:", f["ep_len"][:5])
+    print("ep_offset:", f["ep_offset"][:5])
 
+    print("\nPixels range:",
+          f["pixels"][0].min(),
+          f["pixels"][0].max())
 
-IMG_SIZE = 224
+    print("Wrist pixels range:",
+          f["wrist_pixels"][0].min(),
+          f["wrist_pixels"][0].max())
 
-
-def print_info(name, x):
-    print(f"\n{name}")
-    print("type :", type(x))
-    print("shape:", x.shape)
-    print("dtype:", x.dtype)
-
-
-def main():
-
-    rng = np.random.default_rng(42)
-
-    image = rng.integers(
-        0,
-        256,
-        size=(480, 640, 3),
-        dtype=np.uint8,
-    )
-
-    data = {
-        "pixels": image.copy(),
-    }
-
-    print_info(
-        "0. raw numpy",
-        data["pixels"],
-    )
-
-    # ============================================
-    # ToImageだけ
-    # ============================================
-
-    imagenet_stats = dt.dataset_stats.ImageNet
-
-    to_image = dt.transforms.ToImage(
-        **imagenet_stats,
-        source="pixels",
-        target="pixels",
-    )
-
-    data = to_image(data)
-
-    print_info(
-        "1. after ToImage",
-        data["pixels"],
-    )
-
-    # ============================================
-    # Resizeだけ
-    # ============================================
-
-    resize = dt.transforms.Resize(
-        IMG_SIZE,
-        source="pixels",
-        target="pixels",
-    )
-
-    data = resize(data)
-
-    print_info(
-        "2. after Resize",
-        data["pixels"],
-    )
-
-
-if __name__ == "__main__":
-    main()
+    print("Proprio:", f["proprio"][0])
