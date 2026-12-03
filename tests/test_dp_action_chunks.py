@@ -6,6 +6,7 @@ import importlib.util
 import io
 from pathlib import Path
 import signal
+import sys
 import tempfile
 from types import SimpleNamespace
 from scipy.spatial.transform import Rotation
@@ -124,6 +125,45 @@ class NumericalTests(unittest.TestCase):
 
 
 class LoopTests(unittest.TestCase):
+    def test_sequential_switch_records_executed_refills(self):
+        class LongGPC(GPC):
+            action_horizon = 8
+        class Sequence:
+            switch_step = None
+            def observe(self, policy, info):
+                if int(info['step_idx'][0, 0]) == 3:
+                    self.switch_step = 3
+        def start(policy, settings):
+            policy.sequential = Sequence()
+            return np.zeros((16, 16, 3), np.uint8), np.zeros((16, 16, 3), np.uint8), np.zeros(8)
+        saved = SimpleNamespace(start_sequential_episode=start,
+                                save_sequential_log=lambda h5, seq: None)
+        cfg = OmegaConf.create({'plan_config': {'action_space': 'cartesian'},
+            'gpc': {'sequential_goals': {}}, 'eval': {'real_robot': {
+                'max_steps': 20, 'control_hz': 10, 'non_interactive': True,
+                'dp_execute_steps': 8, 'gripper': {'open_position': 84., 'closed_position': 0.}}}})
+        env, policy = FakeEnv(), LongGPC((.1, .2, .3, .4))
+        policy.goal_mode = 'sequential_goals'
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(sys.modules, {'saved_robot_goal': saved}), \
+             contextlib.redirect_stdout(io.StringIO()):
+            namespace(Clock())['_run_xarm_task_with_env'](cfg, policy, {}, Path(tmp), env)
+            with h5py.File(Path(tmp) / 'rollout.h5') as f:
+                np.testing.assert_array_equal(f['action_chunk_start_steps'][:], [0, 3, 11, 19])
+                np.testing.assert_allclose(f['commanded_action'][:, 7], [.1]*3 + [.2]*8 + [.3]*8 + [.4])
+
+    def test_eight_step_refills_are_saved(self):
+        class LongGPC(GPC):
+            action_horizon = 8
+        cfg = OmegaConf.create({'plan_config': {'action_space': 'cartesian'},
+            'eval': {'real_robot': {'max_steps': 20, 'control_hz': 10,
+                'non_interactive': True, 'dp_execute_steps': 8,
+                'gripper': {'open_position': 84., 'closed_position': 0.}}}})
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            namespace(Clock())['_run_xarm_task_with_env'](
+                cfg, LongGPC((.1, .2, .3)), {}, Path(tmp), FakeEnv())
+            with h5py.File(Path(tmp) / 'rollout.h5') as f:
+                np.testing.assert_array_equal(f['action_chunk_start_steps'][:], [0, 8, 16])
+
     def run_loop(self, policy_class, source=None, steps=1, enabled=True, rearm=.1,
                  commands=(.9,.1,.8,.1,.1,.1), stop=None, fail=False, env_class=FakeEnv):
         clock = Clock(); ns = namespace(clock, source)

@@ -63,17 +63,20 @@ class _DPActionBuffer:
         self.policy = policy
         self.execute_steps = execute_steps
         self.actions = deque()
+        self.last_action_started_chunk = False
 
     def clear(self):
         self.actions.clear()
 
     def get_action(self, observation, **kwargs):
+        self.last_action_started_chunk = False
         if not self.actions:
             chunk = np.asarray(self.policy.get_action_chunk(observation, **kwargs))
             if (chunk.ndim != 3 or chunk.shape[0] != 1
                     or chunk.shape[1] < self.execute_steps):
                 raise ValueError("Expected action chunk (1, Ta, action_dim) with Ta >= dp_execute_steps")
             self.actions.extend(chunk[:, i].copy() for i in range(self.execute_steps))
+            self.last_action_started_chunk = True
         return self.actions.popleft()
 
 
@@ -1752,6 +1755,7 @@ def _run_xarm_task_with_env(cfg, policy, process, results_path, env):
         "gripper_actual",
         "timestamp",
     )}
+    action_chunk_start_steps = []
 
 
     dp_policy = None
@@ -1907,6 +1911,8 @@ def _run_xarm_task_with_env(cfg, policy, process, results_path, env):
 
 
             reinforcement_active = False
+            if action_buffer is not None:
+                action_buffer.last_action_started_chunk = False
             policy_gripper_command = float("nan")
             if reinforcement_enabled:
                 action_result, reinforcement_active, policy_gripper_command = _reinforced_diffusion_action(
@@ -1980,6 +1986,9 @@ def _run_xarm_task_with_env(cfg, policy, process, results_path, env):
                 validate_imle_action(action, env, ee)
             commanded = env.execute(action, str(cfg.plan_config.action_space))
 
+            if action_buffer is not None and action_buffer.last_action_started_chunk:
+                action_chunk_start_steps.append(len(records["commanded_action"]))
+
             records["pixels"].append(image)
             records["wrist_pixels"].append(wrist_image)
             
@@ -2019,6 +2028,10 @@ def _run_xarm_task_with_env(cfg, policy, process, results_path, env):
         # rollout.h5 を保存
         with h5py.File(run_dir / "rollout.h5", "w") as h5:
             h5.attrs["config"] = OmegaConf.to_yaml(cfg)
+            chunk_starts = h5.create_dataset(
+                "action_chunk_start_steps", data=np.asarray(action_chunk_start_steps, dtype=np.int64)
+            )
+            chunk_starts.attrs["description"] = "Zero-based indices into commanded_action for executed chunk starts."
             if sequence is not None:
                 from saved_robot_goal import save_sequential_log
                 save_sequential_log(h5, sequence)
@@ -2082,13 +2095,12 @@ def _run_xarm_task_with_env(cfg, policy, process, results_path, env):
             from saved_robot_goal import plot_wrist_distances
             plot_wrist_distances(run_dir / "wrist_distance.png", sequence)
 
-        # Only uninterrupted DP/GPC execution has known fixed chunk boundaries.
+        # Chunk starts index commands; command[t] is plotted against actual[t+1].
         plot_chunk_size = int(getattr(real_cfg, "dp_execute_steps", 1))
         split_commanded_chunks = (
             action_buffer is not None
             and not reinforcement_enabled
             and not gpc_reinforcement_enabled
-            and sequence is None
             and plot_chunk_size > 1
         )
 
@@ -2128,9 +2140,9 @@ def _run_xarm_task_with_env(cfg, policy, process, results_path, env):
             axis_names = ["x", "y", "z"]
 
             for i, axis_name in enumerate(axis_names):
-                chunk_size = plot_chunk_size if split_commanded_chunks else len(commanded_xyz)
-                for start in range(0, len(commanded_xyz), chunk_size):
-                    end = min(start + chunk_size, len(commanded_xyz))
+                starts = ([0] + [s for s in action_chunk_start_steps if 0 < s < len(commanded_xyz)]
+                          if split_commanded_chunks else [0])
+                for start, end in zip(starts, starts[1:] + [len(commanded_xyz)]):
                     axes[i].plot(
                         plot_steps[start:end],
                         commanded_xyz[start:end, i],
@@ -2212,9 +2224,9 @@ def _run_xarm_task_with_env(cfg, policy, process, results_path, env):
             )
 
             for joint_idx in range(7):
-                chunk_size = plot_chunk_size if split_commanded_chunks else len(commanded_qpos)
-                for start in range(0, len(commanded_qpos), chunk_size):
-                    end = min(start + chunk_size, len(commanded_qpos))
+                starts = ([0] + [s for s in action_chunk_start_steps if 0 < s < len(commanded_qpos)]
+                          if split_commanded_chunks else [0])
+                for start, end in zip(starts, starts[1:] + [len(commanded_qpos)]):
                     axes[joint_idx].plot(
                         plot_steps[start:end],
                         commanded_qpos[start:end, joint_idx],

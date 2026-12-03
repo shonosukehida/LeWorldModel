@@ -127,7 +127,7 @@ eval:
   # to 0=open and 1=closed.
   real_robot:
     latent_visualization:
-      enabled: true # Optional post-save JEPA diagnostics; no work during control
+      enabled: false # Optional post-save JEPA diagnostics; no work during control
     dp_execute_steps: 8 # DP/GPC actions per inference (also dry_run episode); 1..policy.action_horizon
     admittance: #アドミッタンス制御を使うか
       enabled: true

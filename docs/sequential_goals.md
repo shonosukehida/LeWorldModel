@@ -68,5 +68,7 @@ python eval_real_robot.py --config-name flip_mug_sequential \
 | overhead_cost, wrist_cost, prop_cost | 各評価・各候補の重み付け前の終端二乗距離 |
 | weighted_total_cost | 使用中の段階の重みを適用した合計コスト |
 
+実機の `rollout.h5` 直下の `action_chunk_start_steps` は、実行された行動チャンクの開始位置を `commanded_action` の 0 始まりインデックスで保存する。ゴール切り替えで途中破棄されたチャンクの次も新しい開始位置として記録する。位置と関節位置の比較図では、グリッパー補強が無効かつ `dp_execute_steps > 1` の場合、この境界で Commanded を分割し、`commanded_action[t]`（関節位置では `safe_qpos[t]`）と次の観測 `t+1` を対応させる。
+
 `wrist_distance.png` に距離の推移と、指定された閾値および実際の切り替え位置を表示する。
 実機での PNG 出力は `gpc.visualization_enabled=true` のときに有効になる。

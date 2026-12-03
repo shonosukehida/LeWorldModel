@@ -340,7 +340,8 @@ class ReinforcementTests(unittest.TestCase):
                 self.assertEqual(set(logs), set(legacy_logs))
                 for key in logs:
                     self.assertEqual(logs[key].dtype, legacy_logs[key].dtype)
-                    self.assertEqual(logs[key].shape, legacy_logs[key].shape)
+                    if key != 'action_chunk_start_steps':
+                        self.assertEqual(logs[key].shape, legacy_logs[key].shape)
                 _, policy, logs = self.rollout(False, commands=[.9]*6,
                                               policy_class=policy_type, rearm=float('nan'))
                 self.assertEqual(len(policy.observations), 6)

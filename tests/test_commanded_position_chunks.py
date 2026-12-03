@@ -16,7 +16,7 @@ SOURCE = Path(__file__).resolve().parents[1] / "eval_real_robot.py"
 
 def plotting_code():
     source = SOURCE.read_text()
-    start = source.index('        # Only uninterrupted DP/GPC execution')
+    start = source.index('        # Chunk starts index commands')
     end = source.index('        # RobopyとxArm SDK', start)
     import textwrap
     return compile(ast.parse(textwrap.dedent(source[start:end])), str(SOURCE), "exec")
@@ -24,13 +24,14 @@ def plotting_code():
 
 class CommandedPositionChunkTests(unittest.TestCase):
     def test_lines_alignment_sources_and_fallbacks(self):
-        for steps, buffer, dp_reinforcement, gpc_reinforcement, n in (
-            (8, True, False, False, 25),
-            (8, True, False, False, 18),  # singleton final chunk
-            (1, True, False, False, 25),
-            (8, True, True, False, 25),
-            (8, True, False, True, 25),
-            (8, False, False, False, 25),
+        for steps, buffer, dp_reinforcement, gpc_reinforcement, n, boundaries in (
+            (8, True, False, False, 25, [0, 8, 16, 24]),
+            (8, True, False, False, 18, [0, 8, 16]),
+            (8, True, False, False, 20, [0, 3, 11, 19]),
+            (1, True, False, False, 25, list(range(25))),
+            (8, True, True, False, 25, [0, 8, 16, 24]),
+            (8, True, False, True, 25, [0, 8, 16, 24]),
+            (8, False, False, False, 25, []),
         ):
             with self.subTest(steps=steps, buffer=buffer, dp=dp_reinforcement,
                               gpc=gpc_reinforcement, n=n):
@@ -44,6 +45,7 @@ class CommandedPositionChunkTests(unittest.TestCase):
                 ns = dict(np=np, plt=plt, records=records, run_dir=Path('/unused'),
                           real_cfg=SimpleNamespace(dp_execute_steps=steps),
                           action_buffer=object() if buffer else None,
+                          action_chunk_start_steps=boundaries,
                           reinforcement_enabled=dp_reinforcement,
                           gpc_reinforcement_enabled=gpc_reinforcement)
                 figures = []
@@ -53,15 +55,14 @@ class CommandedPositionChunkTests(unittest.TestCase):
                         exec(plotting_code(), ns)
                     self.assertEqual([len(fig.axes) for fig in figures], [3, 7])
                     split = steps > 1 and buffer and not dp_reinforcement and not gpc_reinforcement
-                    size = steps if split else n - 1
+                    starts = [s for s in boundaries if s < n - 1] if split else [0]
                     for fig, command_key, actual_key in zip(
                         figures, ('commanded_action', 'safe_qpos'), ('ee_pos_quat', 'sdk_qpos')
                     ):
                         for i, ax in enumerate(fig.axes):
                             commands, actual = ax.lines[:-1], ax.lines[-1]
-                            self.assertEqual(len(commands), (n - 2) // size + 1)
-                            for line, start in zip(commands, range(0, n - 1, size)):
-                                end = min(start + size, n - 1)
+                            self.assertEqual(len(commands), len(starts))
+                            for line, start, end in zip(commands, starts, starts[1:] + [n - 1]):
                                 np.testing.assert_array_equal(line.get_xdata(), np.arange(start + 1, end + 1))
                                 np.testing.assert_array_equal(line.get_ydata(), records[command_key][start:end, i])
                                 self.assertEqual(line.get_color(), 'tab:blue')
