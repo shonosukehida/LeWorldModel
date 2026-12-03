@@ -88,7 +88,7 @@ gpc:
         intermediate:
           goal_image_path: /home/hida/workspace/LeWorldModel/config/eval/goal_state/flip_mug/sub_goal/left/overhead.png
           goal_wrist_image_path: /home/hida/workspace/LeWorldModel/config/eval/goal_state/flip_mug/sub_goal/left/wrist.png
-          goal_proprio: null
+          goal_proprio: [0.548509479, -0.061113451, 0.092760772, 0.950934529, 0.051213950, 0.032904927, -0.303344727, 0.952380955]
 
         final:
           goal_image_path: ${eval.real_robot.goal_image_path}
@@ -99,7 +99,7 @@ gpc:
         intermediate:
           goal_image_path: /home/hida/workspace/LeWorldModel/config/eval/goal_state/flip_mug/sub_goal/right/overhead.png
           goal_wrist_image_path: /home/hida/workspace/LeWorldModel/config/eval/goal_state/flip_mug/sub_goal/right/wrist.png
-          goal_proprio: null
+          goal_proprio: [0.627822459, 0.101672940, 0.099296935, 0.895501673, 0.313226521, 0.069557808, 0.308427572, 0.952380955]
 
         final:
           goal_image_path: ${eval.real_robot.goal_image_path}
