@@ -97,8 +97,8 @@ gpc:
 
       right:
         intermediate:
-          goal_image_path: /path/to/right/overhead.png
-          goal_wrist_image_path: /path/to/right/wrist.png
+          goal_image_path: /home/hida/workspace/LeWorldModel/config/eval/goal_state/flip_mug/sub_goal/right/overhead.png
+          goal_wrist_image_path: /home/hida/workspace/LeWorldModel/config/eval/goal_state/flip_mug/sub_goal/right/wrist.png
           goal_proprio: null
 
         final:
